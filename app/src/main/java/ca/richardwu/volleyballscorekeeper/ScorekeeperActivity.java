@@ -136,18 +136,18 @@ public final class ScorekeeperActivity extends Activity {
         current = null;
         showPage("Set Setup", false);
         page.setTag("setup");
-        EditText teamA = field("Team A", previous == null ? "" : previous.teamA,
+        EditText teamA = field("Our Team", previous == null ? "" : previous.teamA,
                 InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_WORDS);
-        EditText teamB = field("Team B", previous == null ? "" : previous.teamB,
+        EditText teamB = field("Opponent", previous == null ? "" : previous.teamB,
                 InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_WORDS);
         int winsA = previous == null ? 0 : previous.setsWonA;
         int winsB = previous == null ? 0 : previous.setsWonB;
         if (previous != null && previous.score("A") > previous.score("B")) winsA++;
         if (previous != null && previous.score("B") > previous.score("A")) winsB++;
-        EditText setsA = field("Sets won by Team A before this set", Integer.toString(winsA), InputType.TYPE_CLASS_NUMBER);
-        EditText setsB = field("Sets won by Team B before this set", Integer.toString(winsB), InputType.TYPE_CLASS_NUMBER);
-        EditText scoreA = field("Starting score for Team A", "0", InputType.TYPE_CLASS_NUMBER);
-        EditText scoreB = field("Starting score for Team B", "0", InputType.TYPE_CLASS_NUMBER);
+        EditText setsA = field("Sets won by our team before this set", Integer.toString(winsA), InputType.TYPE_CLASS_NUMBER);
+        EditText setsB = field("Sets won by the opponent before this set", Integer.toString(winsB), InputType.TYPE_CLASS_NUMBER);
+        EditText scoreA = field("Starting score for our team", "0", InputType.TYPE_CLASS_NUMBER);
+        EditText scoreB = field("Starting score for the opponent", "0", InputType.TYPE_CLASS_NUMBER);
         String suggested = previous == null ? "" : previous.baseName.replaceFirst(
                 "(?i)_Set\\d+$", "_Set" + (winsA + winsB + 1));
         java.util.regex.Matcher previousGame = java.util.regex.Pattern.compile("(?i)_Game(\\d+)_")
@@ -203,15 +203,11 @@ public final class ScorekeeperActivity extends Activity {
         showPage("Set " + current.setNumber, live);
         body(current.baseName + ".json");
 
-        LinearLayout scoreboard = new LinearLayout(this);
-        scoreboard.setOrientation(LinearLayout.HORIZONTAL);
-        scoreboard.addView(scorePanel(current.teamA, "A", TEAL, live),
-                new LinearLayout.LayoutParams(0, -2, 1));
-        LinearLayout.LayoutParams right = new LinearLayout.LayoutParams(0, -2, 1);
-        right.leftMargin = dp(10);
-        scoreboard.addView(scorePanel(current.teamB, "B", BLUE, live), right);
-        page.addView(scoreboard);
+        addScoreboard(live);
         body("Sets entering this set  " + current.setsWonA + "–" + current.setsWonB);
+        if (!current.finished()) {
+            page.addView(button("Swap Sides", BLUE, () -> changeSet(() -> current.swapSides())));
+        }
 
         if (!current.started()) {
             body(validMarker ? "Camera start marked" : "Start recording on the DJI, then mark the camera start.");
@@ -266,30 +262,64 @@ public final class ScorekeeperActivity extends Activity {
                 .show();
     }
 
-    private LinearLayout scorePanel(String name, String team, int color, boolean live) {
-        LinearLayout panel = new LinearLayout(this);
-        panel.setOrientation(LinearLayout.VERTICAL);
-        panel.setGravity(Gravity.CENTER);
-        panel.setPadding(dp(10), dp(14), dp(10), dp(9));
-        panel.setBackground(background(0xffffffff));
-        TextView title = text(name, 17, INK);
-        title.setGravity(Gravity.CENTER);
-        panel.addView(title);
-        TextView score = text(Integer.toString(current.score(team)), 52, color);
-        score.setTypeface(null, Typeface.BOLD);
-        score.setGravity(Gravity.CENTER);
-        panel.addView(score);
+    private void addScoreboard(boolean live) {
+        boolean swapped = current.sidesSwapped();
+        String leftName = swapped ? current.teamB : current.teamA;
+        String rightName = swapped ? current.teamA : current.teamB;
+        String leftTeam = swapped ? "B" : "A";
+        String rightTeam = swapped ? "A" : "B";
+        int leftColor = swapped ? BLUE : TEAL;
+        int rightColor = swapped ? TEAL : BLUE;
+
+        LinearLayout board = new LinearLayout(this);
+        board.setOrientation(LinearLayout.VERTICAL);
+        board.setPadding(dp(10), dp(12), dp(10), dp(9));
+        board.setBackground(background(0xffffffff));
+        // Each pair shares a row. A wrapped name only increases the name row's height.
+        addScoreRow(board, centeredText(leftName, 17, INK), centeredText(rightName, 17, INK));
+        TextView leftScore = centeredText(Integer.toString(current.score(leftTeam)), 52, leftColor);
+        TextView rightScore = centeredText(Integer.toString(current.score(rightTeam)), 52, rightColor);
+        leftScore.setTypeface(null, Typeface.BOLD);
+        rightScore.setTypeface(null, Typeface.BOLD);
+        addScoreRow(board, leftScore, rightScore);
         if (live) {
-            Button add = button("+1", color, () -> {
-                long tap = SystemClock.elapsedRealtime();
-                int boot = Settings.Global.getInt(getContentResolver(), Settings.Global.BOOT_COUNT, -1);
-                changeSet(() -> current.addPoint(team, boot, tap));
-            });
-            add.setContentDescription("Add one point for " + name);
-            add.setMinHeight(dp(64));
-            panel.addView(add, new LinearLayout.LayoutParams(-1, -2));
+            addScoreRow(board, pointButton(leftName, leftTeam, leftColor),
+                    pointButton(rightName, rightTeam, rightColor));
         }
-        return panel;
+        page.addView(board, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+    }
+
+    private void addScoreRow(LinearLayout board, View left, View right) {
+        LinearLayout row = new LinearLayout(this);
+        row.setBaselineAligned(false);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.addView(left, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
+        LinearLayout.LayoutParams rightParams = new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1);
+        rightParams.leftMargin = dp(10);
+        row.addView(right, rightParams);
+        board.addView(row, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+    }
+
+    private TextView centeredText(String value, int size, int color) {
+        TextView label = text(value, size, color);
+        label.setGravity(Gravity.CENTER);
+        return label;
+    }
+
+    private Button pointButton(String name, String team, int color) {
+        Button add = button("+1", color, () -> {
+            long tap = SystemClock.elapsedRealtime();
+            int boot = Settings.Global.getInt(getContentResolver(), Settings.Global.BOOT_COUNT, -1);
+            changeSet(() -> current.addPoint(team, boot, tap));
+        });
+        add.setContentDescription("Add one point for " + name);
+        add.setTextSize(28);
+        add.setTypeface(null, Typeface.BOLD);
+        add.setMinHeight(dp(64));
+        return add;
     }
 
     private void editAdjustment() {

@@ -13,9 +13,9 @@ See [Android's guide to running apps on a phone](https://developer.android.com/s
 
 ## Record and export a set
 
-1. Choose **New Set** and enter both teams, the game number, and the sets each team has won before this set. Leave the JSON filename blank to use the current date and the format **yyyy_MM_dd_Game1_Opponent_Set1.json**, or enter your established filename. Use **Set Up Next Set** to carry forward the teams and set totals.
+1. Choose **New Set** and enter **Our Team**, **Opponent**, the game number, and the sets each team has won before this set. Leave the JSON filename blank to use the current date and the format **yyyy_MM_dd_Game1_Opponent_Set1.json**, or enter your established filename. Use **Set Up Next Set** to carry forward the teams and set totals.
 2. Start recording on the DJI. Tap **Mark Camera Start** on the phone as soon as practical.
-3. Tap **Start Scoring**, then tap the winning team's **+1** after each rally. **Undo Last Point** removes a mistaken tap and its timestamp. Points are saved as you go, and you can reopen a set from **Saved Sets**.
+3. Tap **Start Scoring**, then tap the winning team's **+1** after each rally. **Swap Sides** moves the score panels to match the court. The opponent still supplies the generated filename, and team identities stay the same in JSON. **Undo Last Point** removes a mistaken tap and its timestamp. Points are saved as you go, and you can reopen a set from **Saved Sets**.
 4. Tap **Finish Set**. Use **Sync Adjustment** if needed. A positive adjustment moves all recorded points later in the clip, and a negative adjustment moves them earlier. The starting score stays at the beginning.
 5. Tap **Export JSON**, choose **Downloads** in Android's save picker, and save the file. Copy the JSON to your match folder on Windows alongside the DJI MP4. Set the JSON's **video_file** to the matching MP4 filename, then add the JSON to **Batch Generate Videos**.
 

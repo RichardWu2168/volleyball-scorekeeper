@@ -27,6 +27,7 @@ final class SetRecord {
     private int markerBoot = -1;
     private boolean started;
     private boolean finished;
+    private boolean sidesSwapped;
     private long adjustmentMs;
     private final List<Point> points = new ArrayList<>();
 
@@ -52,6 +53,8 @@ final class SetRecord {
     boolean marked() { return markerMs >= 0; }
     boolean started() { return started; }
     boolean finished() { return finished; }
+    boolean sidesSwapped() { return sidesSwapped; }
+    void swapSides() { sidesSwapped = !sidesSwapped; }
     int pointCount() { return points.size(); }
     long adjustmentMs() { return adjustmentMs; }
 
@@ -158,6 +161,7 @@ final class SetRecord {
                 .put("starting_a", startingA).put("starting_b", startingB)
                 .put("marker_ms", markerMs).put("marker_wall_ms", markerWallMs)
                 .put("marker_boot", markerBoot).put("started", started).put("finished", finished)
+                .put("sides_swapped", sidesSwapped)
                 .put("adjustment_ms", adjustmentMs).put("points", savedPoints);
     }
 
@@ -170,6 +174,7 @@ final class SetRecord {
         set.markerBoot = saved.getInt("marker_boot");
         set.started = saved.getBoolean("started");
         set.finished = saved.getBoolean("finished");
+        set.sidesSwapped = saved.optBoolean("sides_swapped", false);
         set.adjustmentMs = saved.getLong("adjustment_ms");
         JSONArray savedPoints = saved.getJSONArray("points");
         for (int index = 0; index < savedPoints.length(); index++) {
