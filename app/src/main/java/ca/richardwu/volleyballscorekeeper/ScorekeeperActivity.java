@@ -8,16 +8,19 @@ import android.content.SharedPreferences;
 import android.content.res.ColorStateList;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.RippleDrawable;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.SystemClock;
 import android.provider.DocumentsContract;
 import android.provider.Settings;
 import android.text.InputType;
+import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
 import android.view.WindowInsets;
 import android.view.WindowManager;
+import android.view.accessibility.AccessibilityNodeInfo;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
@@ -264,62 +267,87 @@ public final class ScorekeeperActivity extends Activity {
 
     private void addScoreboard(boolean live) {
         boolean swapped = current.sidesSwapped();
-        String leftName = swapped ? current.teamB : current.teamA;
-        String rightName = swapped ? current.teamA : current.teamB;
-        String leftTeam = swapped ? "B" : "A";
-        String rightTeam = swapped ? "A" : "B";
-        int leftColor = swapped ? BLUE : TEAL;
-        int rightColor = swapped ? TEAL : BLUE;
-
-        LinearLayout board = new LinearLayout(this);
-        board.setOrientation(LinearLayout.VERTICAL);
-        board.setPadding(dp(10), dp(12), dp(10), dp(9));
-        board.setBackground(background(0xffffffff));
-        // Each pair shares a row. A wrapped name only increases the name row's height.
-        addScoreRow(board, centeredText(leftName, 17, INK), centeredText(rightName, 17, INK));
-        TextView leftScore = centeredText(Integer.toString(current.score(leftTeam)), 52, leftColor);
-        TextView rightScore = centeredText(Integer.toString(current.score(rightTeam)), 52, rightColor);
-        leftScore.setTypeface(null, Typeface.BOLD);
-        rightScore.setTypeface(null, Typeface.BOLD);
-        addScoreRow(board, leftScore, rightScore);
-        if (live) {
-            addScoreRow(board, pointButton(leftName, leftTeam, leftColor),
-                    pointButton(rightName, rightTeam, rightColor));
-        }
-        page.addView(board, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
-    }
-
-    private void addScoreRow(LinearLayout board, View left, View right) {
-        LinearLayout row = new LinearLayout(this);
+        ScoreTile leftTile = scoreTile(!swapped, live);
+        ScoreTile rightTile = scoreTile(swapped, live);
+        LinearLayout row = new LinearLayout(this) {
+            @Override
+            protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+                super.onMeasure(widthMeasureSpec, heightMeasureSpec);
+                TextView leftName = leftTile.title();
+                TextView rightName = rightTile.title();
+                int lines = Math.max(1, Math.max(leftName.getLineCount(), rightName.getLineCount()));
+                if (leftName.getMinLines() != lines || rightName.getMinLines() != lines) {
+                    leftName.setMinLines(lines);
+                    rightName.setMinLines(lines);
+                    super.onMeasure(widthMeasureSpec, heightMeasureSpec);
+                }
+            }
+        };
         row.setBaselineAligned(false);
-        row.setGravity(Gravity.CENTER_VERTICAL);
-        row.addView(left, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
-        LinearLayout.LayoutParams rightParams = new LinearLayout.LayoutParams(
+        row.addView(leftTile.view(),
+                new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
+        LinearLayout.LayoutParams right = new LinearLayout.LayoutParams(
                 0, LinearLayout.LayoutParams.WRAP_CONTENT, 1);
-        rightParams.leftMargin = dp(10);
-        row.addView(right, rightParams);
-        board.addView(row, new LinearLayout.LayoutParams(
+        right.leftMargin = dp(10);
+        row.addView(rightTile.view(), right);
+        page.addView(row, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
     }
 
-    private TextView centeredText(String value, int size, int color) {
-        TextView label = text(value, size, color);
-        label.setGravity(Gravity.CENTER);
-        return label;
-    }
+    private record ScoreTile(LinearLayout view, TextView title) {}
 
-    private Button pointButton(String name, String team, int color) {
-        Button add = button("+1", color, () -> {
-            long tap = SystemClock.elapsedRealtime();
-            int boot = Settings.Global.getInt(getContentResolver(), Settings.Global.BOOT_COUNT, -1);
-            changeSet(() -> current.addPoint(team, boot, tap));
-        });
-        add.setContentDescription("Add one point for " + name);
-        add.setTextSize(28);
-        add.setTypeface(null, Typeface.BOLD);
-        add.setMinHeight(dp(64));
-        return add;
+    private ScoreTile scoreTile(boolean ourTeam, boolean live) {
+        String name = ourTeam ? current.teamA : current.teamB;
+        String team = ourTeam ? "A" : "B";
+        int points = current.score(team);
+
+        LinearLayout tile = new LinearLayout(this);
+        tile.setOrientation(LinearLayout.VERTICAL);
+        tile.setGravity(Gravity.CENTER);
+        tile.setPadding(dp(10), dp(12), dp(10), dp(12));
+        int[] colors = ourTeam
+                ? new int[]{0xff254f83, 0xff102947}
+                : new int[]{0xff22766b, 0xff124e49};
+        GradientDrawable fill = new GradientDrawable(GradientDrawable.Orientation.TL_BR, colors);
+        fill.setCornerRadius(dp(16));
+        tile.setBackground(live
+                ? new RippleDrawable(ColorStateList.valueOf(0x55ffffff), fill, null)
+                : fill);
+
+        Typeface heavy = Typeface.create("sans-serif-black", Typeface.NORMAL);
+        TextView title = text(name, 18, 0xffffffff);
+        title.setTypeface(heavy);
+        title.setGravity(Gravity.CENTER);
+        title.setMaxLines(2);
+        title.setEllipsize(TextUtils.TruncateAt.END);
+        tile.addView(title, new LinearLayout.LayoutParams(-1, -2));
+
+        TextView score = text(Integer.toString(points), 72, 0xffffffff);
+        score.setTypeface(heavy);
+        score.setGravity(Gravity.CENTER);
+        score.setSingleLine(true);
+        score.setFontFeatureSettings("'tnum'");
+        tile.addView(score, new LinearLayout.LayoutParams(-1, -2));
+
+        if (live) {
+            title.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            score.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            tile.setContentDescription(name + ", score " + points + ". Add one point.");
+            tile.setFocusable(true);
+            tile.setAccessibilityDelegate(new View.AccessibilityDelegate() {
+                @Override
+                public void onInitializeAccessibilityNodeInfo(View host, AccessibilityNodeInfo info) {
+                    super.onInitializeAccessibilityNodeInfo(host, info);
+                    info.setClassName(Button.class.getName());
+                }
+            });
+            tile.setOnClickListener(view -> {
+                long tap = SystemClock.elapsedRealtime();
+                int boot = Settings.Global.getInt(getContentResolver(), Settings.Global.BOOT_COUNT, -1);
+                changeSet(() -> current.addPoint(team, boot, tap));
+            });
+        }
+        return new ScoreTile(tile, title);
     }
 
     private void editAdjustment() {
