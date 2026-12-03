@@ -10,7 +10,9 @@ import java.util.List;
 import java.util.UUID;
 
 final class SetRecord {
-    private record Point(String team, long elapsedMs) {}
+    record Point(String team, long elapsedMs) {}
+    record Break(String category, String team, long start, Long end, boolean pregame) {}
+    private final List<Break> breaks = new ArrayList<>();
 
     final String id;
     final String baseName;
@@ -59,7 +61,7 @@ final class SetRecord {
     long adjustmentMs() { return adjustmentMs; }
 
     void mark(long elapsedMs, long wallMs, int boot) {
-        if (started) throw new IllegalStateException("The camera start is locked for this set.");
+        if (started || !breaks.isEmpty()) throw new IllegalStateException("The camera start is locked for this set.");
         markerMs = elapsedMs;
         markerWallMs = wallMs;
         markerBoot = boot;
@@ -71,7 +73,7 @@ final class SetRecord {
     }
 
     void start(int boot, long now) {
-        if (finished || !canScoreOnBoot(boot, now)) {
+        if (finished || hasOpenBreak() || !canScoreOnBoot(boot, now)) {
             throw new IllegalStateException("Mark the camera start before scoring.");
         }
         started = true;
@@ -81,8 +83,52 @@ final class SetRecord {
         if (!started || finished || !canScoreOnBoot(boot, now)) {
             throw new IllegalStateException("The camera marker is unavailable on this phone session.");
         }
+        if (hasOpenBreak()) throw new IllegalStateException("Resume play before awarding a point.");
         points.add(new Point(team, now));
     }
+
+    List<Break> breaks() { return new ArrayList<>(breaks); }
+    List<Point> points() { return new ArrayList<>(points); }
+
+    boolean hasOpenBreak() {
+        return !breaks.isEmpty() && breaks.get(breaks.size() - 1).end() == null;
+    }
+
+    void startBreak(int boot, long now) {
+        if (finished || hasOpenBreak() || !canScoreOnBoot(boot, now)) {
+            throw new IllegalStateException("Mark the camera start before recording a break.");
+        }
+        videoTime(now, adjustmentMs);
+        breaks.add(new Break("other_interruption", null, now, null, !started));
+    }
+
+    void endBreak(int boot, long now) {
+        if (finished || !hasOpenBreak() || !canScoreOnBoot(boot, now)) {
+            throw new IllegalStateException("No active break is available to resume.");
+        }
+        int index = breaks.size() - 1;
+        Break current = breaks.get(index);
+        updateBreak(index, current.category(), current.team(), breakTime(current.start()), breakTime(now));
+    }
+
+    long breakTime(long elapsed) { return videoTime(elapsed, adjustmentMs); }
+
+    void updateBreak(int index, String category, String team, long startMs, Long endMs) {
+        if (startMs < 0 || startMs > Integer.MAX_VALUE || (endMs != null
+                && (endMs <= startMs || endMs > Integer.MAX_VALUE))) {
+            throw new IllegalArgumentException("Enter a valid start and end on the video timeline.");
+        }
+        long start = markerMs + startMs - adjustmentMs;
+        Long end = endMs == null ? null : markerMs + endMs - adjustmentMs;
+        if ((index > 0 && breaks.get(index - 1).end() > start)
+                || (index + 1 < breaks.size()
+                    && (end == null || end > breaks.get(index + 1).start()))) {
+            throw new IllegalArgumentException("Breaks cannot overlap.");
+        }
+        breaks.set(index, new Break(category, team, start, end, breaks.get(index).pregame()));
+    }
+
+    void removeBreak(int index) { breaks.remove(index); }
 
     void undo() {
         if (started && !finished && !points.isEmpty()) points.remove(points.size() - 1);
@@ -105,13 +151,21 @@ final class SetRecord {
 
     void setAdjustment(long newAdjustmentMs) {
         for (Point point : points) videoTime(point, newAdjustmentMs);
+        for (Break interval : breaks) {
+            videoTime(interval.start(), newAdjustmentMs);
+            if (interval.end() != null) videoTime(interval.end(), newAdjustmentMs);
+        }
         adjustmentMs = newAdjustmentMs;
     }
 
     private long videoTime(Point point, long adjustment) {
-        long time = point.elapsedMs() - markerMs + adjustment;
+        return videoTime(point.elapsedMs(), adjustment);
+    }
+
+    private long videoTime(long elapsed, long adjustment) {
+        long time = elapsed - markerMs + adjustment;
         if (time < 0 || time > Integer.MAX_VALUE) {
-            throw new IllegalArgumentException("This adjustment puts a point outside the video timeline.");
+            throw new IllegalArgumentException("This timestamp is outside the video timeline.");
         }
         return time;
     }
@@ -136,12 +190,27 @@ final class SetRecord {
             events.put(event(videoTime(point, adjustmentMs), point.team(), scoreA, scoreB));
         }
         out.put("events", events);
+        out.put("breaks", breaksJson(true));
         JSONObject sync = new JSONObject();
         sync.put("camera_start_marker_utc", Instant.ofEpochMilli(markerWallMs).toString());
         sync.put("adjustment_ms", adjustmentMs);
         out.put("sync", sync);
         out.put("set_number", setNumber);
         return out;
+    }
+
+    private JSONArray breaksJson(boolean forExport) throws JSONException {
+        JSONArray records = new JSONArray();
+        for (Break interval : breaks) {
+            JSONObject item = new JSONObject().put("category", interval.category())
+                    .put("pregame", interval.pregame())
+                    .put("start_ms", forExport ? breakTime(interval.start()) : interval.start());
+            if (interval.team() != null) item.put("team", interval.team());
+            if (interval.end() == null) item.put("end_ms", JSONObject.NULL);
+            else item.put("end_ms", forExport ? breakTime(interval.end()) : interval.end());
+            records.put(item);
+        }
+        return records;
     }
 
     private static JSONObject event(long time, String team, int a, int b) throws JSONException {
@@ -162,7 +231,8 @@ final class SetRecord {
                 .put("marker_ms", markerMs).put("marker_wall_ms", markerWallMs)
                 .put("marker_boot", markerBoot).put("started", started).put("finished", finished)
                 .put("sides_swapped", sidesSwapped)
-                .put("adjustment_ms", adjustmentMs).put("points", savedPoints);
+                .put("adjustment_ms", adjustmentMs).put("points", savedPoints)
+                .put("breaks", breaksJson(false));
     }
 
     static SetRecord fromStorage(JSONObject saved) throws JSONException {
@@ -180,6 +250,15 @@ final class SetRecord {
         for (int index = 0; index < savedPoints.length(); index++) {
             JSONObject point = savedPoints.getJSONObject(index);
             set.points.add(new Point(point.getString("team"), point.getLong("elapsed_ms")));
+        }
+        JSONArray savedBreaks = saved.optJSONArray("breaks");
+        if (savedBreaks != null) {
+            for (int index = 0; index < savedBreaks.length(); index++) {
+                JSONObject item = savedBreaks.getJSONObject(index);
+                set.breaks.add(new Break(item.getString("category"), item.optString("team", null),
+                        item.getLong("start_ms"), item.isNull("end_ms") ? null : item.getLong("end_ms"),
+                        item.optBoolean("pregame", false)));
+            }
         }
         return set;
     }

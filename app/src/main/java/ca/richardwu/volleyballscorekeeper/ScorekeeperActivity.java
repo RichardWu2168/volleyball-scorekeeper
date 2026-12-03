@@ -21,7 +21,10 @@ import android.view.View;
 import android.view.WindowInsets;
 import android.view.WindowManager;
 import android.view.accessibility.AccessibilityNodeInfo;
+import android.widget.ArrayAdapter;
 import android.widget.Button;
+import android.widget.Chronometer;
+import android.widget.Spinner;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -43,6 +46,14 @@ import java.util.Locale;
 
 public final class ScorekeeperActivity extends Activity {
     private static final int EXPORT_JSON = 1;
+    private static final String[] BREAK_LABELS = {
+        "Other Interruption", "Our Team Timeout", "Opponent Timeout",
+        "Technical Timeout", "Injury Interruption"
+    };
+    private static final String[] BREAK_CATEGORIES = {
+        "other_interruption", "team_timeout", "team_timeout",
+        "technical_timeout", "injury_interruption"
+    };
     private static final int INK = 0xff15262f;
     private static final int MUTED = 0xff455c67;
     private static final int TEAL = 0xff17504b;
@@ -97,15 +108,17 @@ public final class ScorekeeperActivity extends Activity {
         return storage.edit().putString(set.id, set.toStorage().toString()).commit();
     }
 
-    private void changeSet(Runnable change) {
+    private boolean changeSet(Runnable change) {
         SetRecord previous = readSet(current.id);
         try {
             change.run();
             if (!saveSet(current)) throw new IOException("The phone could not save this change.");
             showSet();
+            return true;
         } catch (IllegalArgumentException | IllegalStateException | IOException | JSONException error) {
             if (previous != null) current = previous;
             message(error.getMessage());
+            return false;
         }
     }
 
@@ -203,25 +216,49 @@ public final class ScorekeeperActivity extends Activity {
         long now = SystemClock.elapsedRealtime();
         boolean validMarker = current.canScoreOnBoot(boot, now);
         boolean live = current.started() && !current.finished() && validMarker;
-        showPage("Set " + current.setNumber, live);
+        showPage("Set " + current.setNumber + " (" + current.setsWonA + "-" + current.setsWonB + ")", live);
         body(current.baseName + ".json");
 
-        addScoreboard(live);
-        body("Sets entering this set  " + current.setsWonA + "–" + current.setsWonB);
+        boolean breakOpen = current.hasOpenBreak();
+        addScoreboard(live && !breakOpen);
+        if (validMarker && !current.finished()) {
+            if (breakOpen) {
+                SetRecord.Break active = current.breaks().get(current.breaks().size() - 1);
+                Chronometer timer = new Chronometer(this);
+                timer.setBase(active.start());
+                timer.setFormat("Break  %s");
+                page.addView(timer);
+                timer.start();
+                page.addView(button("Resume Play", TEAL, () -> {
+                    long tap = SystemClock.elapsedRealtime();
+                    changeSet(() -> current.endBreak(boot, tap));
+                }));
+                page.addView(button("Break Category", BLUE,
+                        () -> editBreak(current.breaks().size() - 1, true)));
+            } else {
+                page.addView(button("Start Break", BLUE, () -> {
+                    long tap = SystemClock.elapsedRealtime();
+                    changeSet(() -> current.startBreak(boot, tap));
+                }));
+            }
+        }
+        if (!current.breaks().isEmpty()) {
+            page.addView(button("Review Breaks (" + current.breaks().size() + ")", BLUE, this::reviewBreaks));
+        }
         if (!current.finished()) {
             page.addView(button("Swap Sides", BLUE, () -> changeSet(() -> current.swapSides())));
         }
 
         if (!current.started()) {
             body(validMarker ? "Camera start marked" : "Start recording on the DJI, then mark the camera start.");
-            page.addView(button(validMarker ? "Mark Camera Start Again" : "Mark Camera Start", TEAL, () -> {
+            if (current.breaks().isEmpty()) page.addView(button(validMarker ? "Mark Camera Start Again" : "Mark Camera Start", TEAL, () -> {
                 long mark = SystemClock.elapsedRealtime();
                 long wall = System.currentTimeMillis();
                 changeSet(() -> current.mark(mark, wall, boot));
             }));
             Button start = button("Start Scoring", BLUE,
                     () -> changeSet(() -> current.start(boot, SystemClock.elapsedRealtime())));
-            start.setEnabled(validMarker);
+            start.setEnabled(validMarker && !breakOpen);
             page.addView(start);
         } else if (!current.finished()) {
             if (!validMarker) body("The phone restarted. You can finish and export the points already saved.");
@@ -230,7 +267,9 @@ public final class ScorekeeperActivity extends Activity {
             page.addView(undo);
             page.addView(button("Finish Set", TEAL, () -> new AlertDialog.Builder(this)
                     .setTitle("Finish this set?")
-                    .setMessage("The score will be saved and ready to export.")
+                    .setMessage(breakOpen
+                            ? "This set has a break with no end marker. Review it before trimming on Windows."
+                            : "The score will be saved and ready to export.")
                     .setNegativeButton("Keep Scoring", null)
                     .setPositiveButton("Finish Set", (dialog, which) -> changeSet(() -> current.finish()))
                     .show()));
@@ -348,6 +387,117 @@ public final class ScorekeeperActivity extends Activity {
             });
         }
         return new ScoreTile(tile, title);
+    }
+
+    private int breakCategory(SetRecord.Break interval) {
+        return switch (interval.category()) {
+            case "team_timeout" -> "A".equals(interval.team()) ? 1 : 2;
+            case "technical_timeout" -> 3;
+            case "injury_interruption" -> 4;
+            default -> 0;
+        };
+    }
+
+    private record TimelineEntry(long timeMs, String label, int breakIndex) {}
+
+    private void reviewBreaks() {
+        ArrayList<TimelineEntry> timeline = new ArrayList<>();
+        SetRecord.Break[] intervals = current.breaks().toArray(new SetRecord.Break[0]);
+        for (int i = 0; i < intervals.length; i++) {
+            SetRecord.Break interval = intervals[i];
+            long startMs = current.breakTime(interval.start());
+            String end = interval.end() == null ? "missing end"
+                    : secondsText(current.breakTime(interval.end())) + " s";
+            timeline.add(new TimelineEntry(startMs,
+                    BREAK_LABELS[breakCategory(interval)] + " · " + end, i));
+        }
+        int a = current.startingA;
+        int b = current.startingB;
+        for (SetRecord.Point point : current.points()) {
+            if (point.team().equals("A")) a++;
+            else b++;
+            String team = point.team().equals("A") ? current.teamA : current.teamB;
+            timeline.add(new TimelineEntry(current.breakTime(point.elapsedMs()),
+                    team + " · " + a + "–" + b, -1));
+        }
+        timeline.sort(Comparator.comparingLong(TimelineEntry::timeMs));
+        String[] rows = new String[timeline.size()];
+        for (int i = 0; i < timeline.size(); i++) {
+            TimelineEntry entry = timeline.get(i);
+            rows[i] = secondsText(entry.timeMs()) + " s  " + entry.label();
+        }
+        new AlertDialog.Builder(this).setTitle("Review Points and Breaks")
+                .setItems(rows, (dialog, position) -> {
+                    int breakIndex = timeline.get(position).breakIndex();
+                    if (breakIndex >= 0) editBreak(breakIndex, false);
+                }).setNegativeButton("Close", null).show();
+    }
+
+    private void editBreak(int index, boolean categoryOnly) {
+        SetRecord.Break interval = current.breaks().get(index);
+        LinearLayout fields = new LinearLayout(this);
+        fields.setOrientation(LinearLayout.VERTICAL);
+        fields.setPadding(dp(18), dp(8), dp(18), dp(8));
+        Spinner category = new Spinner(this);
+        ArrayAdapter<String> adapter = new ArrayAdapter<>(this,
+                android.R.layout.simple_spinner_item, BREAK_LABELS);
+        adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        category.setAdapter(adapter);
+        category.setSelection(breakCategory(interval));
+        fields.addView(category);
+
+        EditText start = breakTimeField(current.breakTime(interval.start()), "Start in seconds");
+        EditText end = breakTimeField(interval.end() == null ? null : current.breakTime(interval.end()),
+                "End in seconds (blank if unknown)");
+        if (!categoryOnly) {
+            fields.addView(text("Start in seconds from video start", 14, MUTED));
+            fields.addView(start);
+            fields.addView(text("End in seconds from video start", 14, MUTED));
+            fields.addView(end);
+        }
+        AlertDialog.Builder builder = new AlertDialog.Builder(this)
+                .setTitle(categoryOnly ? "Break Category" : "Edit Break")
+                .setView(fields).setNegativeButton("Cancel", null).setPositiveButton("Save", null);
+        if (!categoryOnly) {
+            builder.setNeutralButton("Delete", (dialog, button) -> new AlertDialog.Builder(this)
+                    .setTitle("Delete this break?")
+                    .setNegativeButton("Cancel", null)
+                    .setPositiveButton("Delete", (confirm, which) -> changeSet(() -> current.removeBreak(index)))
+                    .show());
+        }
+        AlertDialog editor = builder.create();
+        editor.setOnShowListener(dialog -> editor.getButton(AlertDialog.BUTTON_POSITIVE)
+                .setOnClickListener(view -> {
+                    try {
+                        long startMs = parseBreakTime(start);
+                        Long endMs = input(end).isEmpty() ? null : parseBreakTime(end);
+                        int choice = category.getSelectedItemPosition();
+                        String team = choice == 1 ? "A" : choice == 2 ? "B" : null;
+                        if (changeSet(() -> current.updateBreak(
+                                index, BREAK_CATEGORIES[choice], team, startMs, endMs))) {
+                            editor.dismiss();
+                        }
+                    } catch (ArithmeticException | NumberFormatException error) {
+                        message("Enter times in seconds, with up to three decimal places.");
+                    }
+                }));
+        editor.show();
+    }
+
+    private EditText breakTimeField(Long ms, String hint) {
+        EditText field = new EditText(this);
+        field.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL);
+        field.setHint(hint);
+        if (ms != null) field.setText(secondsText(ms));
+        return field;
+    }
+
+    private static String secondsText(long ms) {
+        return BigDecimal.valueOf(ms, 3).stripTrailingZeros().toPlainString();
+    }
+
+    private static long parseBreakTime(EditText field) {
+        return new BigDecimal(input(field)).movePointRight(3).longValueExact();
     }
 
     private void editAdjustment() {

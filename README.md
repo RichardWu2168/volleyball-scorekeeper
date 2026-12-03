@@ -23,6 +23,12 @@ The score clock starts at the camera marker. Waiting to start scoring or locking
 
 To remove a set from the phone app, open it from **Saved Sets**, tap **Delete Saved Set**, and confirm. Use your file manager to delete exported JSON copies.
 
+## Record interruptions
+
+After marking the camera start, tap **Start Break** when play stops and **Resume Play** near the restart. You can set the category during the break or edit and delete entries under **Review Breaks**. Scoring is disabled while a break is open. Review missing end times before trimming on Windows.
+
+The same set JSON contains both scoring events and the breaks list. Sync Adjustment shifts both. Breaks marked before **Start Scoring** are identified as pre-game.
+
 ## Credit
 
 The live two-team scorekeeping and undo workflow is adapted from [Volleyball Autopilot](https://github.com/kauyoung/volleyball-autopilot) by Kau Young and contributors. This project implements it as a native Android app with video-relative timestamps and a desktop-compatible export. See **THIRD_PARTY_NOTICES.txt** for the upstream MIT notice.
