@@ -1,4 +1,6 @@
-# Volleyball Scorekeeper for Android
+# Volley Keeper for Android
+
+**Version 1.0.6** is available as source code. Follow the steps below to build and install it with Android Studio. See [GitHub Releases](https://github.com/RichardWu2168/volleyball-scorekeeper/releases) for release notes and source archives.
 
 Record points offline and export one JSON per volleyball set for the Windows Volleyball Scoreboard batch exporter. The DJI camera and the phone operate independently.
 
